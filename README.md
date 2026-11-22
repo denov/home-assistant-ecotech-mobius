@@ -30,6 +30,10 @@ This custom integration talks directly to [EcoTech Marine](https://ecotechmarine
 
 Tested with VorTech MP40w G3 QD pumps, a Vectra L2 return pump and current-generation Radion lights. AI (Aqua Illumination) Nero 3, Axis 40 and Prime 16HD devices are recognised, with support still being verified. Other Mobius devices should work, since they share the same protocol. If one doesn't, please [report it](#reporting-issues) with debug logs.
 
+## More for your reef tank
+
+- **[Neptune Apex](https://github.com/denov/home-assistant-apex-neptune)**: your Apex controller in Home Assistant, read on your local network: probes, outputs, Trident results, dosing, feed cycles and alarms. With both installed, an automation can turn on **Feed mode** whenever an Apex feed cycle starts.
+
 ## Requirements
 
 - A tank already set up in the EcoTech Mobius app. The integration uses the tank the app created; it doesn't set up new devices.
