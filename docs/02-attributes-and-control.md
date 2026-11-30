@@ -45,19 +45,22 @@ The answer comes back as **several blocks** of the same attribute, each with its
 
 | index | value | unit | seen on |
 |---|---|---|---|
-| 1 | driver temperature | °C | MP40 (41), Radion (55–59) |
-| 2 | motor temperature | °C | MP40 (45) |
+| 1 | driver temperature | °C | MP40 (41), Radion (55–59), MP10 (38, issue #2) |
+| 2 | motor temperature | °C | MP40 (45), MP10 (34, issue #2) |
 | 3 | cluster temperature | °C | Radion (50–55) |
-| 4 | motor power | W | MP40 (5–7), Vectra (127) |
-| 5 | motor speed | RPM | MP40 (~1500), Vectra |
+| 4 | motor power: what the whole pump draws (below) | W | MP40 (1–38), Vectra (127), MP10 (1–2 at ~1100 rpm, issue #2) |
+| 5 | motor speed | RPM | MP40 (494–2842), Vectra, MP10 (1136, issue #2) |
 | 6 | battery voltage | V | Vectra (0: no battery backup attached) |
-| 7 | input voltage | V | MP40 (31), Radion (34–35), Vectra |
+| 7 | input voltage | V | MP40 (31), Radion (34–35), Vectra, MP10 (23, issue #2) |
 | 8 | internal temperature | °C | |
-| 11 | flow | GPH | MP40 (2300–2650); Vectra reported 0 |
+| 10 | motor temperature from stator resistance | unknown | MP40 (value not recorded). No sensor |
+| 11 | flow, calculated from speed (below) | GPH | MP40 (800–4985); Vectra reported 0 |
 | 14 | module temperature | °C | Radion (75–79) |
 | 16 | second cluster temperature | °C | |
 
-The Vectra also reported temperatures. Indices 8 and 16 weren't seen; their meaning and unit are assumed.
+The Vectra also reported temperatures. Indices 8 and 16 weren't seen; their meaning and unit are assumed. The MP10 values come from a user's screenshot (issue #2), not raw frames.
+
+The names come from the Mobius app's list. It also names 9 fan speed, 12 supply current, 13 fan voltage and 15 motor spinning. The app never reads 12, and it shows motor power (4) only for Vectra pumps.
 
 **AI devices use other units** (reported in issue #1, not yet checked against raw frames):
 
@@ -68,6 +71,28 @@ The Vectra also reported temperatures. Indices 8 and 16 weren't seen; their mean
 
 The sensors the integration creates are `PHYSICAL_SENSORS` in `const.py`.
 
+### Motor power at the wall (4)
+
+Checked on 2026-11-30 on both test-tank MP40s, with a Kill A Watt plug-in meter between the pump's power brick and the wall. Speeds were set with the Mobius app's Live Demo (Constant Speed); Feed mode was started from the integration.
+
+| MP40 | speed | Kill A Watt | index 4 |
+|---|---|---|---|
+| 1 | 494 rpm (Feed mode) | 1.1 W | 1 |
+| 1 | 1542 rpm | 6.5 W | 6 |
+| 1 | 2101 rpm | 14.7 W | 15 |
+| 1 | 2824 rpm | 35.9 W | 36 |
+| 2, after cleaning | 2105 rpm | 15 W | 15 |
+| 2, after cleaning | 2832 rpm | 37 W | 38 |
+
+- **Index 4 is what the whole pump draws at the wall**, power brick included, within 1 W. Despite its name it isn't the motor alone, and nothing is left over for the driver. So the `energy` sensor (doc 03) is the pump's real consumption.
+- It's whole watts only, so readings of a few watts are coarse.
+- EcoTech's [QuietDrive datasheet](https://www.marine-aquatics.eu/inshop/files/ecotech-marine/VorTech_QD_QUIETDRIVE_Datasheet_info-en.pdf) rates the MP40wQD at 9–38 W (the test pumps are the later G3 QD). Full speed fits, but 9 W isn't a floor: at 1542 rpm the pump drew 6.5 W.
+- **A dirty wet side shows up as more power at the same speed.** Before its wet side was cleaned, MP40 2 reported 19 W at 2099 rpm against MP40 1's 15 W at 2097 rpm, and 8 W at 1570 rpm against 6 W at 1546 rpm. After cleaning it matched MP40 1.
+
+### Flow (11) is calculated
+
+Both MP40s report the same flow at the same speed, whatever they draw: 3608 and 3611 GPH at 2097 and 2099 rpm, while one drew 15 W and the other 19 W. So the pump calculates flow from its speed; nothing measures it. The ratio isn't fixed: 1.57 GPH per rpm at 999 rpm, 1.68 at ~1550, 1.72 at ~2100 and 1.75 at ~2840.
+
 ## OperationMode (105)
 
 Values seen:
@@ -75,11 +100,12 @@ Values seen:
 | value | mode |
 |---|---|
 | 2 | Schedule (lights) |
-| 32 | Constant speed (Vectra) |
+| 32 | Constant speed (Vectra; MP40s during a Live Demo) |
 | 34 | Reefcrest (MP40) |
 | 37 | Sync slave (the MP40 paired to the other one) |
 | 40 | Feed mode (both MP40s, during Feed mode) |
 | 50 | see below |
+| 66 | EcoSmart Back slave (an MP40 set to the app's "EcoSmart Back" mode; it ran at 999 rpm while its master ran at full speed) |
 
 A Radion reports **50** while it's the device the client is connected to over BLE. Read through the mesh at the same moment, it reports its real mode (2). This was seen whenever a light was read directly, and the next mesh read showed Schedule again. So the integration prefers a pump as the bridge (doc 03).
 

@@ -12,9 +12,9 @@ This custom integration talks directly to [EcoTech Marine](https://ecotechmarine
 
 - Finds your tank automatically over Bluetooth (one Home Assistant entry per Mobius tank)
 - Per device: mode (e.g. Reefcrest, Lagoon, Sync), error state, and what the device reports
-  - Pumps: flow (GPH), motor power, motor speed, motor and driver temperature, input voltage
+  - Pumps: flow (GPH, calculated by the pump from its speed), motor power, motor speed, motor and driver temperature, input voltage
   - Lights: the brightness of each colour channel in % (Royal blue, Blue, Violet, UV, Cool white, Warm white, Green, Red, Moonlight, ...), so you can see the colour mix the light runs right now; LED, driver and module temperatures; input voltage
-- Energy dashboard: an **Energy** sensor (kWh) for each pump, counted from its motor power. Input voltage sensors keep long-term statistics. Radion lights don't report power, so they have no energy sensor. A Vectra return pump usually uses the most.
+- Energy dashboard: an **Energy** sensor (kWh) for each pump, counted from its motor power. On MP40s, motor power matches a plug-in meter at the wall within a watt, so this is what the pump really uses. Input voltage sensors keep long-term statistics. Radion lights don't report power, so they have no energy sensor. A Vectra return pump usually uses the most.
 - Per tank: active scene and scene time remaining
 - A **Feed mode** switch: turn it on to start Feed mode, off to end it early. It's on while Feed mode runs, whether it was started from Home Assistant or the Mobius app.
 - Buttons: **All off**, **All on** and **Resume schedule** (ends any scene and goes back to the schedule)

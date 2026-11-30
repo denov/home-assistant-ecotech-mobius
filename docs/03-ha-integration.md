@@ -83,6 +83,8 @@ What `custom_components/mobius` does, built on the protocol in [01](01-ble-trans
 ## Energy
 
 - `energy` (kWh, `total_increasing`) integrates motor power over time, between fresh readings only. A kept reading isn't counted twice.
+  - On MP40s, motor power matches a plug-in meter at the wall within 1 W (doc 02). So this is the pump's real consumption, power brick included.
+  - The pump reports whole watts, so at a few watts the total is approximate.
   - Gaps longer than 1 hour (e.g. HA was stopped) add nothing.
   - The total is restored after a restart, even when the pump was unavailable at the time.
 - Voltage and power sensors use the `measurement` state class, so they get long-term statistics.
