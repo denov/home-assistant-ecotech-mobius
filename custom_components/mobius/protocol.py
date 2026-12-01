@@ -139,6 +139,10 @@ class PhysicalValue(IntEnum):
     CLUSTER2_TEMPERATURE = 16
 
 
+# a PhysicalValues element that holds one of these has no reading, not a measurement (docs/02)
+NO_READING = frozenset({0xFFFE, 0xFFFF})
+
+
 class Status(IntEnum):
     SUCCESS = 0
     FAILED = 1

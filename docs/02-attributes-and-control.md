@@ -64,6 +64,8 @@ The answer comes back as **several blocks** of the same attribute, each with its
 
 The Vectra also reported temperatures. Indices 8 and 16 weren't seen; their meaning and unit are assumed. The MP10 values come from a user's screenshot (issue #2), not raw frames.
 
+**No reading: 65534 and 65535.** An element sometimes reads 65534 or 65535 (`0xFFFE`, `0xFFFF`: a u16 code in the i32), which no measurement can be. In Home Assistant's history of the test tank from 2026-11-20 to 11-30 it happened 7 times, always on "MP40 - 2"'s motor power (index 4) and always during its nightly Nutrient Transport (23:51 to 23:57). The other values of the same read were normal, and so was the next poll. MP40 1 ran Reefcrest at that time and never reported it. The pump's hourly energy statistics show the same jump at 23:00 on 21 nights since 2026-10-18, so it has happened from the start.
+
 The names come from the Mobius app's list. It also names 9 fan speed, 12 supply current, 13 fan voltage and 15 motor spinning. The app never reads 12, and it shows motor power (4) only for Vectra pumps.
 
 **AI devices use other units** (reported in issue #1, not yet checked against raw frames):

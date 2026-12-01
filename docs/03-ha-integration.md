@@ -58,6 +58,7 @@ What `custom_components/mobius` does, built on the protocol in [01](01-ble-trans
   - Adverts and mesh list entries whose serial isn't printable ASCII are ignored (doc 01).
   - Each read includes the device's own SerialNumber (attribute 3). When it's the serial of another device the integration already knows, the reading is filed under that one. An unknown reported serial changes nothing, in case a device writes its serial differently in its advert (AI devices, doc 01).
   - At setup, devices whose serial isn't printable ASCII (made by 0.4.x) are removed with their entities.
+- **No-reading codes aren't values.** A PhysicalValues element that reads 65534 or 65535 (doc 02) keeps the device's previous value for that element. If there's none, the element is left out of the reading. The sensors and the energy total (below) never take the code: before 0.5.1, one 65534 W reading added about 1.5 kWh to a pump's energy.
 - A device seen at several addresses is reached at the one with the strongest RSSI.
 - The first poll after a restart waits up to 40 s for adverts before failing. HA then retries setup.
 - **Keep the last reading.** A device that fails to read, or isn't seen, keeps its last reading. After **3** failed polls in a row its entities go unavailable. The next successful read brings them back.

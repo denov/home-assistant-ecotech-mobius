@@ -29,6 +29,29 @@ async def test_poll_reads_every_device(coordinator, tank):
     assert data.devices["SERIAL_A"].physical == {0: 2330}
 
 
+def _physical(*values: int) -> list[bytes]:
+    """PhysicalValues elements from index 0, as the fake tank answers them."""
+    return [struct.pack("<i", v) for v in values]
+
+
+async def test_a_no_reading_code_keeps_the_previous_value(coordinator, tank):
+    power = p.PhysicalValue.MOTOR_POWER
+    tank.attrs["AA:AA"] = {p.Attr.PHYSICAL_VALUES: _physical(41, 45, 0, 0, 15, 2100)}
+    coordinator.data = await coordinator._async_update_data()
+    # like "MP40 - 2" during its nightly Nutrient Transport (docs/02): 65534 W, the rest of the read normal
+    tank.attrs["AA:AA"] = {p.Attr.PHYSICAL_VALUES: _physical(42, 45, 0, 0, 65534, 1825)}
+    coordinator.data = await coordinator._async_update_data()
+    physical = coordinator.data.devices["SERIAL_A"].physical
+    assert physical[power] == 15, "the previous motor power, so the energy total doesn't jump"
+    assert physical[0] == 42 and physical[5] == 1825, "the other values are this read's"
+
+
+async def test_a_no_reading_code_without_a_previous_value_is_left_out(coordinator, tank):
+    tank.attrs["AA:AA"] = {p.Attr.PHYSICAL_VALUES: _physical(41, 65535)}
+    data = await coordinator._async_update_data()
+    assert data.devices["SERIAL_A"].physical == {0: 41}
+
+
 async def test_an_unsupported_attribute_is_left_out_of_later_batches(coordinator, tank):
     # like the AI devices in issue #1: the batch is rejected because of one attribute
     connect = tank.connect

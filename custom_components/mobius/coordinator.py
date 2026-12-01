@@ -442,7 +442,8 @@ class MobiusCoordinator(DataUpdateCoordinator[TankData]):
             _LOGGER.debug("%s: no physical values (%s)", adv.serial, err)
         else:
             if (v := pv.get(p.Attr.PHYSICAL_VALUES)) is not None:
-                state.physical = {i: p.i32(b) for i, b in v.items.items() if len(b) >= 4}
+                last = self.data.devices.get(adv.serial) if self.data else None
+                state.physical = _physical_values(adv.serial, v, last.physical if last else {})
         if state.is_light:
             state.channels = await self._light_channels(client, adv.serial, target)
             if state.operation_state == p.OperationState.LIVE_DEMO:
@@ -912,6 +913,21 @@ async def _get_tolerant(
         except p.ProtocolError:
             continue
     return values
+
+
+def _physical_values(serial: str, value: p.AttrValue, last: dict[int, int]) -> dict[int, int]:
+    """PhysicalValues by element. An element with a no-reading code keeps its `last` value, if any (docs/02)."""
+    physical: dict[int, int] = {}
+    for i, b in value.items.items():
+        if len(b) < 4:
+            continue
+        if (raw := p.i32(b)) not in p.NO_READING:
+            physical[i] = raw
+            continue
+        _LOGGER.debug("%s: physical value %d has no reading (%d); keeping %s", serial, i, raw, last.get(i))
+        if i in last:
+            physical[i] = last[i]
+    return physical
 
 
 def _reason(err: BaseException) -> str:
