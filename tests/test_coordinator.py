@@ -504,3 +504,32 @@ async def test_an_unknown_reported_serial_changes_nothing(coordinator, tank):
         data = await coordinator._async_update_data()
     assert set(data.devices) == {"SERIAL_B", "SERIAL_V"}
     assert coordinator.known["SERIAL_V"].model_id == 149
+
+
+async def test_a_command_queued_on_a_poll_that_cant_connect_says_so(coordinator, tank):
+    tank.down.update({"AA:AA", "BB:BB"})
+    tank.gate["BB:BB"] = asyncio.Event()
+    poll = asyncio.create_task(coordinator._async_update_data())
+    await asyncio.sleep(0)
+    command = asyncio.create_task(_feed(coordinator))  # waits for the poll's connection
+    await asyncio.sleep(0)
+    tank.gate["BB:BB"].set()
+    with pytest.raises(UpdateFailed):
+        await poll
+    # not "the connection closed before the command was sent": no connection was ever open
+    with pytest.raises(
+        HomeAssistantError,
+        match=r"^Couldn't feed: no device of the tank can be connected to right now \(couldn't connect to (AA|BB):",
+    ):
+        await command
+
+
+async def test_a_command_that_cant_connect_says_so(coordinator, tank):
+    async def timing_out(*_a, **_k):
+        raise TimeoutError
+
+    with (
+        patch(f"{MOD}.establish_connection", timing_out),
+        pytest.raises(HomeAssistantError, match=r"^Couldn't feed: couldn't connect to AA:AA: timed out$"),
+    ):
+        await _feed(coordinator)

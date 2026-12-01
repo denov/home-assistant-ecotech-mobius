@@ -331,6 +331,9 @@ class MobiusCoordinator(DataUpdateCoordinator[TankData]):
         self._queue = []
         try:
             ble = await self._connect(info)
+        except CONNECT_ERRORS as err:
+            self._close_queue(f"couldn't connect to {info.address}: {_reason(err)}")
+            raise
         except BaseException:
             self._close_queue()
             raise
@@ -383,12 +386,12 @@ class MobiusCoordinator(DataUpdateCoordinator[TankData]):
             else:
                 fut.set_result(outcome)
 
-    def _close_queue(self) -> None:
+    def _close_queue(self, why: str = "the connection closed before the command was sent") -> None:
         """No connection is open any more: commands still waiting make their own."""
         queued, self._queue = self._queue or [], None
         for _what, _action, fut in queued:
             if not fut.done():
-                fut.set_exception(BleakError("the connection closed before the command was sent"))
+                fut.set_exception(BleakError(why))
 
     def _path_down(self, tried: bool) -> bool:
         """Stop trying once something was tried and the last connects all failed."""
@@ -806,7 +809,9 @@ class MobiusCoordinator(DataUpdateCoordinator[TankData]):
             except CONNECT_ERRORS as err:
                 # the poll may have moved on to its next connection: queue there, unless the path is down
                 if self._path_down(True):
-                    raise HomeAssistantError(f"Couldn't {what}: {err}") from err
+                    raise HomeAssistantError(
+                        f"Couldn't {what}: no device of the tank can be connected to right now ({err})"
+                    ) from err
         return None
 
     async def _send_over_own_connection(self, what: str, action: Command) -> float:
@@ -814,16 +819,20 @@ class MobiusCoordinator(DataUpdateCoordinator[TankData]):
         if not seen:
             raise HomeAssistantError(f"Can't {what}: no device of this tank is in Bluetooth range")
         last_err: Exception | None = None
+        failed = ""
         async with self._lock:  # for all attempts, so poll reads can't slip in between
             for info, _adv in _strongest(seen):
                 if self._path_down(last_err is not None):
                     break
+                connects = self._connect_failures
                 try:
                     return await self._with_client(info, lambda c: _broadcast(c, action, self.data))
                 except CONNECT_ERRORS as err:
                     _LOGGER.debug("%s via %s failed: %s", what, info.address, err)
                     last_err = err
-        raise HomeAssistantError(f"Couldn't {what}: {last_err}") from last_err
+                    didnt = "couldn't connect to" if self._connect_failures > connects else "failed via"
+                    failed = f"{didnt} {info.address}: {_reason(err)}"
+        raise HomeAssistantError(f"Couldn't {what}: {failed}") from last_err
 
 
 def overrides_store_key(entry_id: str) -> str:
@@ -903,6 +912,13 @@ async def _get_tolerant(
         except p.ProtocolError:
             continue
     return values
+
+
+def _reason(err: BaseException) -> str:
+    """An error as text; a TimeoutError has none."""
+    if isinstance(err, TimeoutError) and not str(err):
+        return "timed out"
+    return str(err) or type(err).__name__
 
 
 def _attr_name(attr: int) -> str:
