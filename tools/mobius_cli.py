@@ -5,6 +5,9 @@
     python tools/mobius_cli.py --proxy ... read AA:BB:CC:DD:EE:FF
     python tools/mobius_cli.py --proxy ... feed AA:BB:CC:DD:EE:FF
     python tools/mobius_cli.py --proxy ... resume AA:BB:CC:DD:EE:FF
+    python tools/mobius_cli.py --proxy ... pumps AA:BB:CC:DD:EE:FF --speed 50 --seconds 60
+    python tools/mobius_cli.py --proxy ... lights <a light's address> --brightness 20 --seconds 60
+    python tools/mobius_cli.py --proxy ... resume-lights <a light's address>
 
 Add -v for frame-level hex logs. The proxy can also be set with MOBIUS_PROXY / MOBIUS_KEY.
 """
@@ -34,6 +37,7 @@ from mobius.client import MobiusClient  # noqa: E402
 
 READ_ATTRS = [
     p.Attr.NAME,
+    p.Attr.SERIAL_NUMBER,
     p.Attr.MODEL,
     p.Attr.PRIMITIVE_TYPE,
     p.Attr.ERROR_STATE,
@@ -43,6 +47,8 @@ READ_ATTRS = [
     p.Attr.CURRENT_SCENE,
     p.Attr.SCENE_TIMER,
     p.Attr.SCENE_TIMEOUT,
+    p.Attr.LIVE_DEMO_TIMEOUT,
+    p.Attr.LIVE_DEMO_TIMER,
 ]
 
 
@@ -121,6 +127,71 @@ async def cmd_read(manager: BluetoothManager, args) -> None:
                     print(f"PHYSICAL[{label}] = {p.i32(e) if len(e) >= 4 else e.hex()}")
         except (p.ProtocolError, TimeoutError) as err:
             print(f"PHYSICAL_VALUES ERROR {err}")
+        try:
+            values = await client.get_attrs([(p.Attr.INTENSITY, 0, 0xFFFF)])
+            for v in values.values():
+                print("INTENSITY " + " ".join(f"{i}={p.u16(e)}" for i, e in sorted(v.items.items())))
+        except (p.ProtocolError, TimeoutError) as err:
+            print(f"INTENSITY ERROR {err}")  # pumps answer status 7
+        print(await client.scene_state())
+    finally:
+        await ble.disconnect()
+
+
+PUMP_MODES = {
+    "constant": p.PumpMode.CONSTANT_SPEED,
+    "lagoon": p.PumpMode.LAGOON,
+    "reefcrest": p.PumpMode.REEFCREST,
+    "nutrient": p.PumpMode.NUTRIENT_TRANSPORT,
+    "tidal": p.PumpMode.TIDAL_SWELL,
+}
+
+
+async def cmd_pumps(manager: BluetoothManager, args) -> None:
+    """Live Demo for every VorTech pump of the tank (docs/02, Live Demo)."""
+    ble, client = await connect(manager, args.address)
+    try:
+        group = await client.tank_group()
+        program = p.pump_program(PUMP_MODES[args.mode], round(args.speed * 10))
+        scene = p.live_demo_scene(p.PrimitiveType.VORTECH, program, args.seconds)
+        print(f"tank group {group}, LiveDemoScene {scene.hex()}")
+        await client.live_demo([scene], group)
+        await asyncio.sleep(2)
+        print(await client.scene_state())
+    finally:
+        await ble.disconnect()
+
+
+async def cmd_lights(manager: BluetoothManager, args) -> None:
+    """Live Demo for the lights of the connected light's sub-group: its current mix at a brightness.
+
+    Connect to a light: its group bitmap gives the sub-group, its Intensity the channels.
+    """
+    ble, client = await connect(manager, args.address)
+    try:
+        values = await client.get_attrs([p.Attr.GROUP_BITMAP])
+        group = p.light_group(p.u64(values[p.Attr.GROUP_BITMAP].first))
+        if not group:
+            raise SystemExit("no light sub-group: connect to a light")
+        if args.cmd == "resume-lights":
+            print(f"light group {group}: back to schedule")
+            await client.exit_scene(group)
+            return
+        values = await client.get_attrs([(p.Attr.SUPPORTED_COLOR_CHANNELS, 0, 0xFFFF)])
+        channels = [p.u8(e) for _, e in sorted(values[p.Attr.SUPPORTED_COLOR_CHANNELS].items.items())]
+        values = await client.get_attrs([(p.Attr.INTENSITY, 0, 0xFFFF)])
+        levels = {i: p.u16(e) for i, e in values[p.Attr.INTENSITY].items.items()}
+        print(f"light group {group}, channels {channels}, current {levels}")
+        for ch in (100, 101):  # storm and cloud probability: no effects
+            levels.pop(ch, None)
+        for item in args.channel or []:
+            ch, pct = item.split("=")
+            levels[int(ch)] = round(float(pct) * 10)
+        levels[p.BRIGHTNESS_CHANNEL] = round(args.brightness * 10)
+        scene = p.live_demo_scene(p.PrimitiveType.VISUAL, p.light_program(channels, levels), args.seconds)
+        print(f"sending {levels}\nLiveDemoScene {scene.hex()}")
+        await client.live_demo([scene], group)
+        await asyncio.sleep(2)
         print(await client.scene_state())
     finally:
         await ble.disconnect()
@@ -150,8 +221,18 @@ async def main() -> None:
     ap.add_argument("-v", "--verbose", action="store_true")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("scan")
-    for name in ("read", "feed", "all-off", "all-on", "resume"):
+    for name in ("read", "feed", "all-off", "all-on", "resume", "resume-lights"):
         sub.add_parser(name).add_argument("address")
+    pumps = sub.add_parser("pumps", help="Live Demo: every VorTech pump of the tank")
+    pumps.add_argument("address")
+    pumps.add_argument("--speed", type=float, required=True, help="percent")
+    pumps.add_argument("--mode", choices=PUMP_MODES, default="constant")
+    pumps.add_argument("--seconds", type=int, default=60)
+    lights = sub.add_parser("lights", help="Live Demo: the lights of a light's sub-group (connect to a light)")
+    lights.add_argument("address")
+    lights.add_argument("--brightness", type=float, required=True, help="percent")
+    lights.add_argument("--channel", action="append", metavar="ID=PCT", help="set a channel, e.g. 18=20")
+    lights.add_argument("--seconds", type=int, default=60)
     args = ap.parse_args()
     if not args.proxy:
         ap.error("--proxy (or MOBIUS_PROXY) is required")
@@ -161,7 +242,13 @@ async def main() -> None:
         logging.getLogger("custom_components.mobius").setLevel(logging.DEBUG)
 
     manager = await setup_proxy(args.proxy, args.key, args.scan)
-    handler = {"scan": cmd_scan, "read": cmd_read}.get(args.cmd, cmd_scene)
+    handler = {
+        "scan": cmd_scan,
+        "read": cmd_read,
+        "pumps": cmd_pumps,
+        "lights": cmd_lights,
+        "resume-lights": cmd_lights,
+    }.get(args.cmd, cmd_scene)
     await handler(manager, args)
 
 

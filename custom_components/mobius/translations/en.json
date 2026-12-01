@@ -173,6 +173,107 @@
       "feed_mode": {
         "name": "Feed mode"
       }
+    },
+    "number": {
+      "pump_override": {
+        "name": "Pump override"
+      },
+      "light_override": {
+        "name": "Light override"
+      },
+      "override_duration": {
+        "name": "Override duration"
+      }
+    },
+    "select": {
+      "pump_override_mode": {
+        "name": "Pump override mode",
+        "state": {
+          "constant_speed": "Constant speed",
+          "lagoon": "Lagoon",
+          "reefcrest": "Reefcrest",
+          "nutrient_transport": "Nutrient transport",
+          "tidal_swell": "Tidal swell"
+        }
+      }
+    }
+  },
+  "services": {
+    "override_pumps": {
+      "name": "Override pumps",
+      "description": "Runs every VorTech pump of the tank on one program for a while, then goes back to the schedule. Like the Mobius app's Live Demo. The return pump isn't changed.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tank",
+          "description": "The tank's Mobius entry. Needed only when more than one tank is set up."
+        },
+        "speed": {
+          "name": "Speed",
+          "description": "Pump speed in percent."
+        },
+        "mode": {
+          "name": "Program",
+          "description": "Constant speed, or a wave program run at this speed."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "How long the override lasts, up to 9 hours. Defaults to the tank's Override duration setting."
+        }
+      }
+    },
+    "override_lights": {
+      "name": "Override lights",
+      "description": "Holds every light of the tank on one colour mix for a while, then goes back to the schedule. Like the Mobius app's Live Demo.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tank",
+          "description": "The tank's Mobius entry. Needed only when more than one tank is set up."
+        },
+        "brightness": {
+          "name": "Brightness",
+          "description": "Master brightness in percent, applied to the colour mix."
+        },
+        "colours": {
+          "name": "Colours",
+          "description": "Colour channels in percent, e.g. royal_blue: 40. Channels left out are off. Without this, each colour stays where the schedule has it now."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "How long the override lasts, up to 9 hours. Defaults to the tank's Override duration setting."
+        }
+      }
+    },
+    "resume_schedule": {
+      "name": "Resume schedule",
+      "description": "Ends overrides and scenes and goes back to the schedule.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tank",
+          "description": "The tank's Mobius entry. Needed only when more than one tank is set up."
+        },
+        "what": {
+          "name": "What",
+          "description": "The whole tank, or only the pumps or the lights."
+        }
+      }
+    }
+  },
+  "selector": {
+    "pump_override_mode": {
+      "options": {
+        "constant_speed": "Constant speed",
+        "lagoon": "Lagoon",
+        "reefcrest": "Reefcrest",
+        "nutrient_transport": "Nutrient transport",
+        "tidal_swell": "Tidal swell"
+      }
+    },
+    "resume_what": {
+      "options": {
+        "all": "Whole tank",
+        "pumps": "Pumps",
+        "lights": "Lights"
+      }
     }
   }
 }

@@ -128,6 +128,39 @@ def test_tank_group():
     assert p.tank_group(1) == 0
 
 
+def test_light_group():
+    assert p.light_group(0x2000000000000003) == 62  # test-tank Radion: bit 61
+    assert p.light_group(0b11) == 0  # pumps have none
+    assert p.light_group(1 << 31) == 32
+
+
+def test_pump_program():
+    program = p.pump_program(p.PumpMode.CONSTANT_SPEED, 750)
+    assert program == bytes([1, 0xEE, 0x02]) + bytes(10)
+    assert len(program) == p.PUMP_PROGRAM_SIZE
+    with pytest.raises(ValueError):
+        p.pump_program(p.PumpMode.CONSTANT_SPEED, 1001)
+
+
+def test_light_program_lists_every_channel_in_order():
+    # channels missing from levels are sent as 0; the order is the light's, not sorted
+    program = p.light_program([18, 1, 100], {1: 1000, 18: 200})
+    assert program == bytes([18, 0xC8, 0x00, 1, 0xE8, 0x03, 100, 0, 0])
+    with pytest.raises(ValueError):
+        p.light_program([1], {1: -1})
+
+
+def test_live_demo_scene_layout():
+    program = p.pump_program(p.PumpMode.CONSTANT_SPEED, 500)
+    scene = p.live_demo_scene(p.PrimitiveType.VORTECH, program, 7200)
+    assert scene[:4] == bytes([4, 0, 0, 0])
+    rec = p.SceneRecord.decode(scene[4:])
+    assert (rec.id, rec.timeout, rec.name, rec.data) == (1, 7200, "", program)
+    assert len(scene) == 4 + 20 + 13
+    with pytest.raises(ValueError):
+        p.live_demo_scene(p.PrimitiveType.VORTECH, program, 0)
+
+
 def test_scene_record():
     rec = struct.pack("<HH", 1, 600) + b"Feed".ljust(16, b"\x00") + b"\xaa"
     s = p.SceneRecord.decode(rec)
@@ -179,3 +212,38 @@ def test_ai_devices_are_named_and_told_apart():
     assert (nero.model, p.Advert(262, "S", 0, False).model, prime.model) == ("AI Nero 3", "AI Axis 40", "AI Prime 16HD")
     assert nero.is_ai and prime.is_ai and not mp40.is_ai
     assert prime.is_light and not nero.is_light, "the Prime is a light, the Nero a pump"
+
+
+# the Vectra's serial in a garbled answer (HA's device registry, 2026-11-23): 4 bytes changed
+GARBLED = b"9U45003y\x12U\xa0WD9"
+
+
+@pytest.mark.parametrize(
+    ("serial", "valid"),
+    [
+        ("9U450030A5RWD9", True),  # text, 14 characters
+        ("7E1600BE4C", True),  # hex
+        ("01234567890123", True),  # decimal (AI)
+        (p.text(GARBLED), False),  # a control character, and a byte that isn't UTF-8
+        ("9U45 0030A5RWD", False),
+        ("", False),
+    ],
+)
+def test_valid_serial(serial, valid):
+    assert p.valid_serial(serial) is valid
+
+
+def test_a_garbled_mesh_entry_is_left_out():
+    prefix = bytes.fromhex("fd00000000000001")
+    value = p.AttrValue(p.Attr.NETWORKED_THREAD_DEVICES)
+    value.items = {
+        0: mesh_entry(bytes(range(8)), 42, "0000000TESTSN1"),
+        1: mesh_entry(bytes(range(8, 16)), 149, "") + GARBLED,
+    }
+    assert [d.serial for d in p.parse_mesh_devices(value, prefix + bytes(8))] == ["0000000TESTSN1"]
+
+
+def test_an_advert_with_a_garbled_serial_is_ignored():
+    raw = bytes([2, 0x02]) + struct.pack("<H", 162) + b"\x00" + struct.pack("<iH", 0, 0x1234) + GARBLED + bytes(3)
+    company = int.from_bytes(raw[:2], "little")
+    assert p.parse_advert({company: raw[2:]}) is None

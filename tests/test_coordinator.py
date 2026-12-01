@@ -6,7 +6,6 @@ import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from bleak.exc import BleakError
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import UpdateFailed
 import pytest
@@ -20,83 +19,7 @@ from custom_components.mobius.coordinator import (
     MobiusCoordinator,
 )
 
-from .test_client import FakeDevice
-
-PAN = 0x405F
-MOD = "custom_components.mobius.coordinator"
-
-
-def device_attrs(name: bytes) -> dict[int, bytes]:
-    return {
-        p.Attr.NAME: name.ljust(16, b"\x00"),
-        p.Attr.PRIMITIVE_TYPE: b"\x04",
-        p.Attr.ERROR_STATE: b"\x00\x00",
-        p.Attr.GROUP_BITMAP: struct.pack("<Q", 0b11),
-        p.Attr.OPERATION_STATE: b"\x03",
-        p.Attr.OPERATION_MODE: struct.pack("<H", 34),
-        p.Attr.CURRENT_SCENE: b"\x00\x00\x00\x00",
-        p.Attr.SCENE_TIMER: b"\x00\x00",
-        p.Attr.SCENE_TIMEOUT: struct.pack("<H", 3600),
-        p.Attr.PHYSICAL_VALUES: struct.pack("<i", 2330),
-    }
-
-
-class Tank:
-    """Two pumps in range; `down` addresses fail to connect, `log` records connections in order."""
-
-    def __init__(self):
-        self.seen = {
-            serial: (SimpleNamespace(address=addr, rssi=rssi), p.Advert(42, serial, PAN, False))
-            for serial, addr, rssi in (("SERIAL_A", "AA:AA", -70), ("SERIAL_B", "BB:BB", -60))
-        }
-        self.down: set[str] = set()
-        self.attempts: list[str] = []  # every connect, in order, failed or not
-        self.connections: list[FakeDevice] = []
-        self.log: list[str] = []
-        self.gate: dict[str, asyncio.Event] = {}
-        self.disconnect_error = False
-        # address -> attributes that differ from device_attrs()
-        self.attrs: dict[str, dict[int, bytes]] = {}
-
-    async def connect(self, _cls, ble_device, _name, **_kw):
-        addr = ble_device.address
-        self.attempts.append(addr)
-        if addr in self.gate:
-            await self.gate[addr].wait()
-        if addr in self.down:
-            raise BleakError(f"{addr} timed out")
-        dev = FakeDevice(device_attrs(addr.encode()) | self.attrs.get(addr, {}))
-
-        async def disconnect():
-            # log what this connection was for, in the order connections finish
-            sets = any(f.op in (p.Op.SET_ATTR_V1, p.Op.SET_ATTR_V2) for f in dev.received)
-            self.log.append((addr, "command" if sets else "read"))
-            if self.disconnect_error:
-                raise BleakError("disconnect failed")
-            return True
-
-        dev.disconnect = disconnect
-        self.connections.append(dev)
-        return dev
-
-
-@pytest.fixture
-def tank(hass):
-    t = Tank()
-    with (
-        patch(f"{MOD}.MobiusCoordinator.advertised", lambda _self: dict(t.seen)),
-        patch(f"{MOD}.establish_connection", t.connect),
-        patch(f"{MOD}.bluetooth.async_ble_device_from_address", lambda _h, addr, **_k: SimpleNamespace(address=addr)),
-        patch(f"{MOD}.bluetooth.async_discovered_service_info", lambda *_a, **_k: []),
-    ):
-        yield t
-
-
-@pytest.fixture
-def coordinator(hass, tank):
-    entry = MockConfigEntry(domain=DOMAIN, data={CONF_PAN_ID: PAN}, unique_id="405f")
-    entry.add_to_hass(hass)
-    return MobiusCoordinator(hass, entry, PAN)
+from .fake_tank import MOD, PAN, device_attrs
 
 
 async def test_poll_reads_every_device(coordinator, tank):
@@ -542,3 +465,42 @@ async def test_command_without_a_tank_group_is_not_sent(coordinator, tank):
         await _feed(coordinator)
     sets = [f for d in tank.connections for f in d.received if f.op in (p.Op.SET_ATTR_V1, p.Op.SET_ATTR_V2)]
     assert sets == [], "a Set without a group reaches only the connected device"
+
+
+def _garbled_mesh_tank(tank, listed: str, reports: str):
+    """B bridges to a Vectra the mesh list names `listed`; the Vectra itself says it's `reports`."""
+    entries = [
+        _iid(2) + bytes(4) + struct.pack("<H", 42) + b"SERIAL_B".ljust(14, b"\x00"),
+        _iid(3) + bytes(4) + struct.pack("<H", 149) + listed.encode().ljust(14, b"\x00"),
+    ]
+    connect = tank.connect
+
+    async def bridge_connect(cls, ble_device, name, **kw):
+        dev = await connect(cls, ble_device, name, **kw)
+        dev.attrs[p.Attr.MESH_LOCAL_ADDRESSES] = PREFIX + _iid(2)
+        dev.attrs[p.Attr.NETWORKED_THREAD_DEVICES] = entries
+        dev.mesh = {PREFIX + _iid(3): device_attrs(b"Vectra", reports.encode())}
+        return dev
+
+    return bridge_connect
+
+
+async def test_a_reading_goes_to_the_device_that_answered(coordinator, tank):
+    tank.seen.pop("SERIAL_A")
+    coordinator.known["SERIAL_V"] = p.Advert(149, "SERIAL_V", PAN, False)  # from an earlier poll
+    # a garbled mesh entry that's still printable, so the serial check lets it through
+    with patch(f"{MOD}.establish_connection", _garbled_mesh_tank(tank, "SERIAL_Vy", "SERIAL_V")):
+        data = await coordinator._async_update_data()
+    assert set(data.devices) == {"SERIAL_B", "SERIAL_V"}, "no new device for the garbled entry"
+    assert data.devices["SERIAL_V"].serial == "SERIAL_V"
+    assert data.devices["SERIAL_V"].name == "Vectra"
+    assert "SERIAL_Vy" not in coordinator.known
+
+
+async def test_an_unknown_reported_serial_changes_nothing(coordinator, tank):
+    tank.seen.pop("SERIAL_A")
+    # some devices may write their serial differently in places (AI): keep the list's
+    with patch(f"{MOD}.establish_connection", _garbled_mesh_tank(tank, "SERIAL_V", "0123456789012")):
+        data = await coordinator._async_update_data()
+    assert set(data.devices) == {"SERIAL_B", "SERIAL_V"}
+    assert coordinator.known["SERIAL_V"].model_id == 149

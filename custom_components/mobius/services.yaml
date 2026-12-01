@@ -1,0 +1,70 @@
+override_pumps:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: mobius
+    speed:
+      required: true
+      example: 40
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: "%"
+          mode: slider
+    mode:
+      default: constant_speed
+      selector:
+        select:
+          translation_key: pump_override_mode
+          options:
+            - constant_speed
+            - lagoon
+            - reefcrest
+            - nutrient_transport
+            - tidal_swell
+    duration:
+      example: "02:00:00"
+      selector:
+        duration:
+
+override_lights:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: mobius
+    brightness:
+      default: 100
+      example: 15
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: "%"
+          mode: slider
+    colours:
+      example: '{"royal_blue": 40, "blue": 20, "violet": 10}'
+      selector:
+        object:
+    duration:
+      example: "03:00:00"
+      selector:
+        duration:
+
+resume_schedule:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: mobius
+    what:
+      default: all
+      selector:
+        select:
+          translation_key: resume_what
+          options:
+            - all
+            - pumps
+            - lights

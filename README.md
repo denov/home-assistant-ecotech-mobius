@@ -18,6 +18,7 @@ This custom integration talks directly to [EcoTech Marine](https://ecotechmarine
 - Per tank: active scene and scene time remaining
 - A **Feed mode** switch: turn it on to start Feed mode, off to end it early. It's on while Feed mode runs, whether it was started from Home Assistant or the Mobius app.
 - Buttons: **All off**, **All on** and **Resume schedule** (ends any scene and goes back to the schedule)
+- **Overrides**, like the Mobius app's Live Demo: run the wave pumps at a constant speed (or Lagoon, Reefcrest, ...) or hold the lights on one colour mix, for up to 9 hours. Then they go back to the schedule by themselves. Use the sliders on the dashboard, or the actions in automations: movie time, nap time, maintenance ([example](#overriding-the-schedule)).
 - Every command goes to all devices of the tank at once, like the scene tiles in the Mobius app
 - Reads the whole tank through **one** Bluetooth connection: the device nearest the proxy relays to the others over the tank's own mesh, so a pump under the stand or a light out of range is still read
 - Devices that drop out briefly keep their last reading; they go unavailable only after several failed reads in a row
@@ -131,6 +132,57 @@ icon_tap_action: *all_off
 ```
 
 This only covers that card: the **Press** button in the entity's dialog, automations and voice commands don't ask.
+
+## Overriding the schedule
+
+An override runs the pumps or the lights on something other than the schedule for a while, like the Mobius app's Live Demo. When it ends, they go back to the schedule by themselves. Three actions do it:
+
+| Action | What it does |
+|---|---|
+| `mobius.override_lights` | Holds every light on one colour mix: `brightness` (%), optional `colours` (e.g. `royal_blue: 30`), `duration` |
+| `mobius.override_pumps` | Runs every wave pump at one `speed` (%), on `mode`: `constant_speed` (default), `lagoon`, `reefcrest`, `nutrient_transport` or `tidal_swell`; `duration` |
+| `mobius.resume_schedule` | Ends overrides and scenes: `what` is `all` (default), `pumps` or `lights` |
+
+For example, to dim the lights while the TV plays and resume their schedule when it stops (a nap-time or maintenance automation works the same way):
+
+```yaml
+alias: Tank lights for movie time
+triggers:
+  - trigger: state
+    entity_id: media_player.living_room_tv   # use your TV
+    to: playing
+    id: start
+  - trigger: state
+    entity_id: media_player.living_room_tv
+    from: playing
+    for: "00:05:00"
+    id: stop
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: start
+        sequence:
+          - action: mobius.override_lights
+            data:
+              brightness: 15          # % of the colours the lights run right now
+              duration: "03:00:00"   # back to the schedule after this, whatever happens
+      - conditions:
+          - condition: trigger
+            id: stop
+        sequence:
+          - action: mobius.resume_schedule
+            data:
+              what: lights           # the pumps carry on
+```
+
+Notes:
+
+- Without `colours`, the lights keep the colour mix they run when the override starts, just dimmer. To pick the colours, add e.g. `colours: {royal_blue: 30, blue: 15}`; channels left out are off.
+- `duration` is up to 9 hours. Without it, the tank's **Override duration** setting applies (2 hours unless changed).
+- Return pumps aren't changed by `mobius.override_pumps`.
+- The dashboard has the same controls on the tank device: **Light override** and **Pump override** sliders, **Pump override mode**, and **Override duration** (used by the sliders).
+- Home Assistant keeps track of running overrides, also across restarts. A light override started or ended in the Mobius app is picked up at the next poll; a pump override isn't, because pumps can't report theirs reliably.
 
 ## Installation
 

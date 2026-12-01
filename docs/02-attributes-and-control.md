@@ -16,17 +16,21 @@ An attribute has a u16 id and holds one or more elements. Each element is a fixe
 
 | id | name | encoding / notes |
 |---|---|---|
+| 3 | SerialNumber | ASCII, 14 characters: the serial in the advert and the mesh list (`751600B76DRBBA` on an MP40, `B05F0120DCRBCB` on a Radion, read 2026-11-30) |
 | 4 | Model | u16, the same model id as in the advert |
 | 5 | Name | ASCII, NUL padded. The MP40s report "MP40"; the Radions report it blank |
 | 8 | PrimitiveType | u8, the device kind: 1 light, 2 pump, 3 doser, 4 VorTech wave pump, 5 Vectra return pump. 1, 4 and 5 were seen; 2 and 3 weren't |
 | 101 | PhysicalValues | i32 per element, element index = the measurement (below) |
-| 104 | OperationState | u8: 2 scene running, 3 following the schedule |
+| 104 | OperationState | u8: 1 Live Demo (an override, below), 2 scene running, 3 following the schedule |
 | 105 | OperationMode | u8, the running program (below) |
 | 107 | ErrorState | u16, 0 = no error. The names the integration shows for other values are `ERROR_STATES` in `sensor.py`; none were seen |
 | 108 | GroupBitmap | u64, the device's groups (below) |
 | 401 | CurrentScene | u16 scene id; 0 = none |
 | 402 | SceneTimeout | u16 seconds, the length of the scene |
 | 403 | SceneTimer | u16 seconds left |
+| 405 | LiveDemoTimeout | u16 seconds, the length of the last Live Demo (below). Read 3600 before any |
+| 406 | LiveDemoTimer | u16 seconds left of a Live Demo; 0 when none runs |
+| 407 | LiveDemoScene | the Live Demo to run (below). Readable: a light answered with its channel list, all at 0 |
 | 901 | SupportedColorChannels | lights: one u8 channel id per element |
 | 1001 | NetworkedThreadDevices | 28-byte elements, the mesh device list (below) |
 | 1005 | MeshLocalAddresses | 16-byte IPv6 elements; element 0 is the device's own mesh-local address |
@@ -53,7 +57,7 @@ The answer comes back as **several blocks** of the same attribute, each with its
 | 6 | battery voltage | V | Vectra (0: no battery backup attached) |
 | 7 | input voltage | V | MP40 (31), Radion (34–35), Vectra, MP10 (23, issue #2) |
 | 8 | internal temperature | °C | |
-| 10 | motor temperature from stator resistance | unknown | MP40 (value not recorded). No sensor |
+| 10 | motor temperature from stator resistance | unknown | MP40 (0). No sensor |
 | 11 | flow, calculated from speed (below) | GPH | MP40 (800–4985); Vectra reported 0 |
 | 14 | module temperature | °C | Radion (75–79) |
 | 16 | second cluster temperature | °C | |
@@ -115,7 +119,9 @@ The integration names more modes (`OPERATION_MODES` in `const.py`). Unknown valu
 
 `GroupBitmap` is a u64. Bit 0 is always set. The **tank group** is `g` for the lowest set bit at position `g − 1` with `g` from 2 to 31. Bits 32–63 hold light sub-groups.
 
-Seen: pumps `0x03` (group 2), lights `0x2000000000000003` (group 2, plus a light sub-group).
+The **light sub-group** is `g` for the lowest set bit at position `g − 1` with `g` from 32 to 63 (the app's `parseSubGroupBitmap`). Commands meant only for lights go to it.
+
+Seen: pumps `0x03` (group 2), lights `0x2000000000000003` (group 2, light sub-group 62).
 
 ## Scenes
 
@@ -194,11 +200,49 @@ Channel ids seen on the test tank's Radions:
 | 17 | Blue | | 23 | Violet |
 | 18 | Royal blue | | 31 | Moonlight white |
 | 19 | Green | | 32 | Moonlight blue |
-| 20 | Red | | 100, 101 | not named by the integration |
+| 20 | Red | | 100, 101 | storm and cloud probability (effects, not colours) |
 
 The integration also names ids 24–30 and 33–38 for other Radion models (`CHANNELS` in `const.py`); those weren't seen.
 
 At 11:30 local time: blues, UV and violet at 770 (77.0 %), whites, green and red at 128–129 (12.9 %). Moonlight read 0 in daytime.
+
+## Live Demo: overrides (404–407)
+
+The Mobius app's **Live Demo** runs a program for a while, then the device goes back to its schedule by itself. The integration uses it for pump and light overrides (doc 03). Checked on the test tank on 2026-11-30 with `tools/mobius_cli.py` (`pumps`, `lights`, `resume-lights`).
+
+### The command
+
+One Set of `LiveDemoScene` (407), as a group broadcast like the other commands (Control, below). Each element:
+
+```
+primitive u8 | 00 00 00 | scene id u16 = 1 | timeout u16 (s) | name: 16 bytes of 0 | program
+```
+
+- A device runs the element whose primitive type (attribute 8) is its own and ignores the others. So a pump program can go to the tank group: the lights carry on.
+- The app puts one element per program in the same Set, each as its own attribute entry (start index 0, count 1).
+- The app always sends 7200 s (2 h). **10800 s (3 h) also worked**: both MP40s counted down from it. Longer wasn't tried; the field is a u16.
+- When no device of the tank supports 407, the app sends `LiveDemoSceneNero` (404) instead: the scene record without the 4-byte prefix. The name suggests AI's Nero pumps. Not tried; the Radion answered 404 with status 7.
+
+**Pump program** (13 bytes): the mode, then its parameters, zero padded. Constant speed (1), Lagoon (2), Reefcrest (3), Nutrient Transport (4) and Tidal Swell (5) take only a speed: i16, in tenths of a percent (750 = 75 %). The app's other modes take more parameters (`M.PumpParameterEntry`).
+
+Constant speed at 50 % for 60 s, to tank group 2:
+
+```
+04 000000 | 0100 | 3c00 | 00 × 16 | 01 f401 00 × 10
+```
+
+Both MP40s ran OperationMode 32 (constant speed) at ~1910 rpm and 11 W for 60 s, then went back to Reefcrest and Anti-Sync. At 70 % they ran ~2270 rpm.
+
+**Light program**: one `channel id u8 | level i16` per channel, in tenths of a percent. It must list **every** channel in `SupportedColorChannels` (901), in that order. A Radion silently ignored a program that left out 100 and 101 and listed the rest sorted by id (the Set still answered status 0). Channel 1 (Brightness) dims the colours: at 200 (20 %), 1000 showed as 199 and 239 as 46 in `Intensity`. The app sends light programs to the **light sub-group** (Groups), so the pumps carry on.
+
+### While it runs, and ending it
+
+- Read through the mesh, a device in a Live Demo reports OperationState 1 and counts LiveDemoTimer down. Its `Intensity` shows the dimmed levels, with the dimmer in channel 1.
+- **A pump connected to directly reports OperationState 3 from then on**, and its LiveDemoTimer stops, even read later through the mesh. It keeps running the program and still ends on time. So whether an override runs can't be read reliably; the integration keeps track itself (doc 03). Hanging up after sending changes nothing. A light connected to directly still reported state 1.
+- Under the schedule, channel 1 of `Intensity` keeps whatever the last Live Demo set; read 0 before any.
+- **Resume the schedule** (OperationState 3, Control) ends it: to the tank group for everything, to the light sub-group for the lights only (checked).
+- Pumps have no sub-group. **Sending the same program with a 1 s timeout ends a pump Live Demo**: both MP40s were back on their programs within 3 s (checked).
+- A sync partner (Sync, Anti-Sync, EcoSmart Back) runs the Live Demo too. Once, "MP40 - 2" (Anti-Sync) went back to Anti-Sync after ~15 s while its master kept going; in 4 other runs it held to the end. Not explained yet.
 
 ## Open questions
 
@@ -206,3 +250,6 @@ At 11:30 local time: blues, UV and violet at 770 (77.0 %), whites, green and red
 2. Whether the trailing u16 of a `CurrentScene` set overrides the scene length.
 3. What a Vectra reports as flow: index 11 read 0 on a running Vectra L2.
 4. The 2 bytes after the status in a Set answer (`00 ffff`).
+5. Why a sync partner once left a Live Demo early (Live Demo, above).
+6. Whether starting a scene (e.g. Feed mode) ends a Live Demo. The integration assumes it does.
+7. Live Demo timeouts above 3 h, and whether the u16 is read as signed.

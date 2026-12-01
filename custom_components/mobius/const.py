@@ -9,7 +9,7 @@ from homeassistant.const import (
     UnitOfVolumeFlowRate,
 )
 
-from .protocol import PhysicalValue
+from .protocol import BRIGHTNESS_CHANNEL, PhysicalValue, PumpMode
 
 DOMAIN = "mobius"
 MANUFACTURER = "EcoTech Marine"
@@ -116,3 +116,18 @@ CHANNELS: dict[int, str] = {
     37: "uv_plus",
     38: "white",
 }
+
+# Light channels that aren't colours: the master dimmer, and the storm and cloud effects
+NOT_COLOURS = (BRIGHTNESS_CHANNEL, 100, 101)
+
+# Overrides (the Mobius app's Live Demo, docs/02): the pump programs that take only a speed
+PUMP_OVERRIDE_MODES: dict[str, PumpMode] = {
+    "constant_speed": PumpMode.CONSTANT_SPEED,
+    "lagoon": PumpMode.LAGOON,
+    "reefcrest": PumpMode.REEFCREST,
+    "nutrient_transport": PumpMode.NUTRIENT_TRANSPORT,
+    "tidal_swell": PumpMode.TIDAL_SWELL,
+}
+DEFAULT_OVERRIDE_MINUTES = 120  # the app's Live Demo
+# the timeout is a u16 of seconds; 3 h was checked on a tank. 9 h stays clear of the sign bit.
+MAX_OVERRIDE_MINUTES = 540

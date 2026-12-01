@@ -25,6 +25,8 @@ How a Mobius device talks over Bluetooth Low Energy. This was worked out by watc
 | 19 | 1 | `[1]` pending notifications, `[2:4]` model, `[4:8]` epoch u32, `[8:12]` device-specific, `[12:14]` panId, `[14:19]` serial as hex |
 | 16 | 1 | `[1]` pending notifications, `[2:4]` model, `[5:9]` device-specific, `[9:11]` panId, `[11:16]` serial as hex |
 
+A serial is printable ASCII without spaces. One with control bytes, or bytes that aren't UTF-8, comes from a garbled answer (a Vectra's mesh list entry once read `9U45003y\x12U\xa0WD9`, the real one being `9U450030A5RWD9`), and the integration ignores the advert or entry.
+
 Flags byte (format 2): bit 1 is set on current devices (clear = legacy firmware); bit 4 is set while the device reports an error. The integration doesn't use the other bits.
 
 Model ids seen on tested devices: 42 (VorTech MP40w G3 QD), 149 (Vectra L2) and 195 (a current-generation Radion). AI (Aqua Illumination) devices use Mobius too: 257 (AI Nero 3), 262 (AI Axis 40) and 333 (AI Prime 16HD) were reported by a user (issue #1). The full list the integration names is `MODELS` in `protocol.py`.

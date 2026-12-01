@@ -230,10 +230,17 @@ class MobiusClient:
         )
 
     async def exit_scene(self, group: int) -> None:
-        """Back to schedule for the whole tank (docs/02, Control)."""
+        """Back to schedule for every device in `group`: the tank, or a light sub-group (docs/02, Control)."""
         await self.set_attrs(
             [(p.Attr.OPERATION_STATE, 0, [bytes([p.OperationState.SCHEDULE])])], group=group
         )
+
+    async def live_demo(self, scenes: list[bytes], group: int) -> None:
+        """Broadcast Live Demo scenes (`p.live_demo_scene`) to `group`, like the app's Live Demo.
+
+        Each device runs the scene for its primitive type; the others ignore it.
+        """
+        await self.set_attrs([(p.Attr.LIVE_DEMO_SCENE, 0, [scene]) for scene in scenes], group=group)
 
 
 def _status(status: int) -> str:

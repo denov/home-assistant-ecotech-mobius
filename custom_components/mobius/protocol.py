@@ -56,11 +56,16 @@ class Attr(IntEnum):
     CURRENT_SCENE = 401
     SCENE_TIMEOUT = 402
     SCENE_TIMER = 403
+    LIVE_DEMO_SCENE_NERO = 404
+    LIVE_DEMO_TIMEOUT = 405
+    LIVE_DEMO_TIMER = 406
+    LIVE_DEMO_SCENE = 407
     MOTOR_SPEED = 700
     FEED_MODE_MAX_SPEED = 702
     FEED_MODE_RETURN_DELAY = 802
     NETWORKED_THREAD_DEVICES = 1001
     MESH_LOCAL_ADDRESSES = 1005
+    SUPPORTED_COLOR_CHANNELS = 901
     INTENSITY = 1500
     PUCK_TEMPERATURE = 1511
 
@@ -85,6 +90,36 @@ class OperationState(IntEnum):
     SCHEDULE = 3
 
 
+class PrimitiveType(IntEnum):
+    """Attribute 8: the kind of program a device runs."""
+
+    VISUAL = 1
+    PUMP = 2
+    DOSE = 3
+    VORTECH = 4
+    VECTRA = 5
+
+
+class PumpMode(IntEnum):
+    """First byte of a pump program (the app's PumpMode)."""
+
+    CONSTANT_SPEED = 1
+    LAGOON = 2
+    REEFCREST = 3
+    NUTRIENT_TRANSPORT = 4
+    TIDAL_SWELL = 5
+
+
+# pump programs are 13 bytes: the mode, then its parameters
+PUMP_PROGRAM_SIZE = 13
+
+# the scene id the app's Live Demo uses
+LIVE_DEMO_SCENE_ID = 1
+
+# lights: VisualID 1 is the master dimmer, not a colour (docs/02)
+BRIGHTNESS_CHANNEL = 1
+
+
 class PhysicalValue(IntEnum):
     DRIVER_TEMPERATURE = 1
     MOTOR_TEMPERATURE = 2
@@ -95,8 +130,10 @@ class PhysicalValue(IntEnum):
     INPUT_VOLTAGE = 7
     INTERNAL_TEMPERATURE = 8
     FAN_SPEED = 9
+    MOTOR_TEMPERATURE_FROM_STATOR_RESISTANCE = 10
     GALLONS_PER_HOUR = 11
     SUPPLY_CURRENT = 12
+    FAN_VOLTAGE = 13
     MODULE_TEMPERATURE = 14
     MOTOR_SPINNING = 15
     CLUSTER2_TEMPERATURE = 16
@@ -353,12 +390,25 @@ class MeshDevice:
 
 
 def parse_mesh_devices(value: AttrValue, own_ipv6: bytes) -> list[MeshDevice]:
-    """Mesh-local IPv6 = the mesh prefix (first 8 bytes of our own address) + the entry's interface id."""
-    return [
+    """Mesh-local IPv6 = the mesh prefix (first 8 bytes of our own address) + the entry's interface id.
+
+    Entries whose serial isn't one (a garbled answer) are left out.
+    """
+    devices = [
         MeshDevice(own_ipv6[:8] + e[:8], struct.unpack_from("<H", e, 12)[0], text(e[14:28]))
         for _i, e in sorted(value.items.items())
         if len(e) >= 28 and any(e)
     ]
+    return [d for d in devices if valid_serial(d.serial)]
+
+
+def valid_serial(serial: str) -> bool:
+    """A serial is printable ASCII, without spaces (docs/01).
+
+    A garbled advert or mesh list has control bytes or bytes that aren't UTF-8 in it: as a
+    device, it shows up next to the real one, with its readings (seen on a Vectra).
+    """
+    return bool(serial) and all("!" <= c <= "~" for c in serial)
 
 
 # --- values -------------------------------------------------------------------
@@ -390,6 +440,46 @@ def tank_group(bitmap: int) -> int:
         if bitmap & (1 << (g - 1)):
             return g
     return 0
+
+
+def light_group(bitmap: int) -> int:
+    """Light sub-group: lowest set bit at positions 32..63, 1-based; 0 if none (docs/02)."""
+    for g in range(32, 64):
+        if bitmap & (1 << (g - 1)):
+            return g
+    return 0
+
+
+# --- Live Demo ------------------------------------------------------------------
+
+
+def pump_program(mode: int, speed: int) -> bytes:
+    """A pump program that takes only a speed, in tenths of a percent (1000 = 100 %)."""
+    if not 0 <= speed <= 1000:
+        raise ValueError(speed)
+    return (bytes([mode]) + struct.pack("<h", speed)).ljust(PUMP_PROGRAM_SIZE, b"\x00")
+
+
+def light_program(channels: list[int], levels: dict[int, int]) -> bytes:
+    """A light program: (channel id u8, level i16) per channel, in tenths of a percent.
+
+    A light ignores a program that doesn't list every channel it supports (attribute 901),
+    so `channels` is that list, in its order; channels missing from `levels` are 0.
+    """
+    for level in levels.values():
+        if not 0 <= level <= 1000:
+            raise ValueError(level)
+    return b"".join(struct.pack("<Bh", ch, levels.get(ch, 0)) for ch in channels)
+
+
+def live_demo_scene(primitive: int, program: bytes, timeout: int) -> bytes:
+    """One LiveDemoScene (407) element: a program to run for `timeout` seconds (docs/02).
+
+    The primitive type, 3 zero bytes, then a scene record: id, timeout, 16-byte name, program.
+    """
+    if not 0 < timeout <= 0xFFFF:
+        raise ValueError(timeout)
+    return bytes([primitive, 0, 0, 0]) + struct.pack("<HH", LIVE_DEMO_SCENE_ID, timeout) + bytes(16) + program
 
 
 @dataclass(slots=True)
@@ -433,11 +523,14 @@ class Advert:
 
 
 def parse_advert(manufacturer_data: dict[int, bytes]) -> Advert | None:
-    """Parse HA/bleak manufacturer_data. The "company id" bytes are really part of the payload (docs/01)."""
+    """Parse HA/bleak manufacturer_data. The "company id" bytes are really part of the payload (docs/01).
+
+    None for an advert that isn't a Mobius one, or whose serial isn't one (garbled).
+    """
     for company_id, rest in manufacturer_data.items():
         b = company_id.to_bytes(2, "little") + bytes(rest)
         adv = _parse_raw_advert(b)
-        if adv is not None:
+        if adv is not None and valid_serial(adv.serial):
             return adv
     return None
 

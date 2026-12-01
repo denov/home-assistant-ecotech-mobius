@@ -20,7 +20,8 @@ What `custom_components/mobius` does, built on the protocol in [01](01-ble-trans
   - the `scene` sensor (`feed_mode`, `all_off`, `all_on`, … or `none`),
   - `scene_remaining` (duration; 0 when no scene is active),
   - the `feed_mode` switch: on while Feed mode runs; turning it on starts Feed mode, turning it off resumes the schedule,
-  - the buttons `all_off`, `all_on` and `resume`.
+  - the buttons `all_off`, `all_on` and `resume`,
+  - the override controls (Overrides, below): the `pump_override` and `light_override` sliders, the `pump_override_mode` select and the `override_duration` setting.
 - The tank's scene comes from the devices read in the latest poll. A reading kept from an earlier poll (see Polling) doesn't count: it may show a scene that has since ended. When no device was read in the latest poll, the scene is unknown.
 - Earlier versions had a `feed_mode` button and binary sensor. Setup removes them from the entity registry.
   - The switch takes over the button's entity ID, in the `switch` domain (`button.mobius_tank_405f_feed_mode` → `switch.mobius_tank_405f_feed_mode`), so it matches the tank's other entities. Without this, Home Assistant would build a new ID, which since 2026.10 starts with the device's area (e.g. `switch.tank_mobius_tank_405f_feed_mode`).
@@ -44,7 +45,7 @@ What `custom_components/mobius` does, built on the protocol in [01](01-ble-trans
 
 ## Polling
 
-- The tank is polled every 60 s. Reading a device means one batched state read and one PhysicalValues read; lights (PrimitiveType 1) also get one `Intensity` read. If the device rejects the batch, the state attributes are read one by one. An attribute a device answers with status 7 (unsupported) is remembered for its model, so later reads of any device of that model leave it out of the batch. The entry stores these as `unsupported` (model id → attribute ids), so they survive restarts. Removing and re-adding the integration clears them, e.g. after a firmware update adds an attribute.
+- The tank is polled every 60 s. Reading a device means one batched state read and one PhysicalValues read; lights (PrimitiveType 1) also get one `Intensity` read. A light's `SupportedColorChannels` is read once, the first time it's read; overrides need it. If the device rejects the batch, the state attributes are read one by one. An attribute a device answers with status 7 (unsupported) is remembered for its model, so later reads of any device of that model leave it out of the batch. The entry stores these as `unsupported` (model id → attribute ids), so they survive restarts. Removing and re-adding the integration clears them, e.g. after a firmware update adds an attribute.
 - **Mesh first, then direct.** Relayed reads take ~0.5 s per device and a direct connection ~2 s (measured, doc 02), so the mesh is the default.
   1. **Bridge.** Connect to the strongest advertising device of the tank; if that fails, try the next strongest. Read the bridge itself directly.
      - **Pumps bridge before lights.** A light read over a direct connection reports OperationMode 50 instead of its real mode (doc 02), so lights count as 10 dB weaker when ranking. A pump within 10 dB of the strongest light is picked first. A light still bridges when no pump is close.
@@ -53,6 +54,10 @@ What `custom_components/mobius` does, built on the protocol in [01](01-ble-trans
   3. **Direct fallback.** A device whose relayed read failed, but which advertised in the last 300 s, gets its own direct connection after the bridge is released.
 - Relayed requests wait 5 s, with one retry. A device that's off the mesh can't stall a poll for long.
 - Devices learned from the mesh list get entities like any other device. Their model and serial come from the list.
+- **Garbled serials don't make devices.** An answer can arrive garbled; once, a mesh list entry with a mangled serial made a second Vectra, with the real one's readings.
+  - Adverts and mesh list entries whose serial isn't printable ASCII are ignored (doc 01).
+  - Each read includes the device's own SerialNumber (attribute 3). When it's the serial of another device the integration already knows, the reading is filed under that one. An unknown reported serial changes nothing, in case a device writes its serial differently in its advert (AI devices, doc 01).
+  - At setup, devices whose serial isn't printable ASCII (made by 0.4.x) are removed with their entities.
 - A device seen at several addresses is reached at the one with the strongest RSSI.
 - The first poll after a restart waits up to 40 s for adverts before failing. HA then retries setup.
 - **Keep the last reading.** A device that fails to read, or isn't seen, keeps its last reading. After **3** failed polls in a row its entities go unavailable. The next successful read brings them back.
@@ -80,6 +85,38 @@ What `custom_components/mobius` does, built on the protocol in [01](01-ble-trans
 - The switch and buttons are always available, because commands don't depend on the last poll. The switch's state is unknown until a poll reads the scene.
 - **The switch shows the new state straight away.** Once the device acknowledges a command, the switch shows on (or off) without waiting for a poll. It shows what the devices report again once a device has been read after the command. A reading from before the command, even in the same poll, doesn't count. If no device is read after the command within 120 s, the switch goes back to the last reported state.
 
+## Overrides
+
+An override runs the pumps or the lights on a fixed program for a while, then they go back to the schedule by themselves. It's the Mobius app's Live Demo (doc 02).
+
+- **Pumps:** every VorTech pump (PrimitiveType 4) runs one program at one speed: constant speed, Lagoon, Reefcrest, Nutrient Transport or Tidal Swell. Return pumps (Vectra) aren't changed.
+- **Lights:** every light holds one colour mix at a master brightness. Without given colours, each colour stays where the lights run it at the moment the override starts (averaged over lights with the same channels whose levels were read). Given colours set those channels; the others are off.
+  - Changing the brightness of a running light override keeps its colours.
+  - Before the first poll has read a light (and its channels), a light override fails with "none has been read yet". Keeping the current colours also needs their levels.
+  - Given colours none of the lights has, or an empty `colours`, are refused, rather than sending an all-off program.
+  - Each light program goes out in a Set of its own, to the light's sub-group: lights of two models (different channels) in one sub-group get two Sets. One program per Set is what was checked on a tank.
+  - A light's channels are read until it answers with some, then kept. A light that doesn't support the attribute isn't asked again.
+- An override lasts from 1 second to 9 hours. 3 hours was checked on a tank; the app always uses 2.
+- **Actions** (`services.yaml`):
+  - `mobius.override_pumps`: `speed` (%), `mode` (default constant speed), `duration`.
+  - `mobius.override_lights`: `brightness` (%, default 100), `colours` (channel name → %, e.g. `royal_blue: 40`), `duration`.
+  - `mobius.resume_schedule`: `what`: `all` (default, like the Resume schedule button), `pumps` or `lights`.
+  - Without `duration`, the tank's `override_duration` setting applies. `config_entry_id` picks the tank; it's needed only with more than one.
+- **Dashboard controls** on the tank device:
+  - `pump_override` and `light_override` (0–100 %): the running override's speed or brightness, unknown when none runs. Setting one starts an override for `override_duration`, or changes the running one (which starts the duration again).
+  - `pump_override_mode`: the program `pump_override` starts; while a pump override runs, it shows that override's program. Changing it changes the running override too, for the time it had left. If that command fails, the setting stays as it was. A restart restores the setting, not a program an action chose.
+  - `override_duration` (minutes, default 120): a configuration setting, restored after a restart, like the mode.
+  - Like the buttons, they're always available.
+- **Ending one:** `resume_schedule` with `lights` resumes the light sub-groups only; it needs a light's group, not its channels. A light without a sub-group can only be reached through the tank group, which resumes the pumps too, so the pump override is ended as well. With `pumps`, it sends the pump override again with a 1 s timeout, since pumps have no sub-group (doc 02). Feed mode, All off, All on and Resume schedule end both overrides, as far as the integration is concerned.
+- **The integration keeps track of overrides itself.** Pumps can't be asked reliably: a pump connected to directly reports Schedule from then on, though it keeps running the override (doc 02). The sliders show an override until its end time, and go unknown then without waiting for a poll.
+  - Overrides are saved in Home Assistant's storage (`.storage/mobius.<entry id>.overrides`), so a restart doesn't forget them: one that hasn't ended is restored with its level, program or colours, and end time. Removing the tank's entry deletes the file.
+  - **Lights correct it.** A light reports its override reliably (OperationState 1 and LiveDemoTimer), even read directly. So after each poll, the lights an override reaches (channels and group known) decide, if they were read freshly: none in an override means it ended elsewhere (the Mobius app, a scene), and it's dropped. With none tracked, lights in an override mean one was started elsewhere: it's taken on, with the brightness the lights report, their colours before the dimmer, and the time left of the longest timer. It's taken on only once a light's levels have been read; otherwise it would show 100 %. Colours dimmed to 0 can't be told, so they aren't kept: a new brightness then needs the colours given.
+  - Only readings taken at least 5 s after the integration last started or ended a light override count. A light read right after the command may not have taken the broadcast yet, and a poll that was reading while a resume went out mustn't bring the override back.
+  - A light's LiveDemoTimer is read only while it reports an override, so polls cost nothing extra otherwise.
+  - **Pumps can't correct it.** A pump override started or ended in the Mobius app isn't known.
+  - A VorTech pump that reports `schedule` while a pump override runs shows `live_demo` instead, whether read directly or through the mesh: once connected to directly, it keeps saying Schedule.
+- Unloading the tank cancels the end-of-override timers and saves the overrides straight away, so a reload reads them at once rather than before the delayed save; they stay for the next load.
+
 ## Energy
 
 - `energy` (kWh, `total_increasing`) integrates motor power over time, between fresh readings only. A kept reading isn't counted twice.
@@ -94,3 +131,5 @@ What `custom_components/mobius` does, built on the protocol in [01](01-ble-trans
 - Model 195's product name isn't known, so it shows as "Radion (model 195)".
 - A Radion read over a direct connection reports OperationMode 50 instead of its real mode (docs/02). Pumps are preferred as the bridge, and a bridging light keeps its last mode (see Polling). Only on a tank with no pump in range, right after setup, is its mode unknown.
 - Vectra pumps are read-tested through the mesh only (a Vectra L2). Whether a Vectra reports flow is unknown: GallonsPerHour read 0.
+- Overrides were checked on VorTech MP40s and Radions (model 195) only. AI devices may need `LiveDemoSceneNero` (404) instead (doc 02), which isn't sent.
+- Whether a scene such as Feed mode ends a running override is assumed, not checked (doc 02).
